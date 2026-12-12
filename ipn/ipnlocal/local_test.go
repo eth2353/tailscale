@@ -14,6 +14,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -39,6 +40,7 @@ import (
 	"tailscale.com/drive/driveimpl"
 	"tailscale.com/envknob"
 	"tailscale.com/feature"
+	"tailscale.com/feature/buildfeatures"
 	_ "tailscale.com/feature/condregister/portmapper"
 	_ "tailscale.com/feature/guivisibility"
 	"tailscale.com/health"
@@ -83,6 +85,7 @@ import (
 	"tailscale.com/util/syspolicy/rsop"
 	"tailscale.com/util/syspolicy/setting"
 	"tailscale.com/util/syspolicy/source"
+	"tailscale.com/version"
 	"tailscale.com/wgengine"
 	"tailscale.com/wgengine/filter"
 	"tailscale.com/wgengine/filter/filtertype"
@@ -338,6 +341,28 @@ type panicOnUseTransport struct{}
 
 func (panicOnUseTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	panic("unexpected HTTP request")
+}
+
+func TestBuildInfoMetric(t *testing.T) {
+	if !buildfeatures.HasUserMetrics {
+		t.Skip("user metrics disabled")
+	}
+	reg := newTestLocalBackend(t).UserMetricsRegistry()
+	want := fmt.Sprintf(`# TYPE tailscaled_build_info gauge
+# HELP tailscaled_build_info Build information about the running Tailscale daemon.
+tailscaled_build_info{version=%q} 1
+`, version.Short())
+	for i := range 2 {
+		w := httptest.NewRecorder()
+		reg.Handler(w, httptest.NewRequest("GET", "/metrics", nil))
+		got := w.Body.String()
+		if !strings.Contains(got, want) || strings.Count(got, "tailscaled_build_info") != 3 {
+			t.Errorf("scrape %d: want exactly one build metric %q, got:\n%s", i, want, got)
+		}
+		if !strings.Contains(got, "\ntailscaled_advertised_routes 0\n") {
+			t.Errorf("scrape %d: missing advertised routes gauge", i)
+		}
+	}
 }
 
 func newTestLocalBackend(t testing.TB) *LocalBackend {
